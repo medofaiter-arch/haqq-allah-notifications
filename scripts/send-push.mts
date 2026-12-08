@@ -42,7 +42,7 @@ const PROJECT_ID = 'haqq-allah';
 const FIRESTORE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 const VAPID_PUBLIC_KEY =
   'BBErD2TOnpTs7xbObZ1T2pNt9HbHh-QXpyCdu4OWGCg2--tBuTyOUo2Dk1SUcMShX2UXJjy0cEvFJN8m11uQD2Y';
-const VAPID_SUBJECT = 'mailto:medofaiter@gmail.com';
+const VAPID_SUBJECT = 'https://haqq-allah.web.app';
 
 function arg(name: string, fallback = ''): string {
   const index = process.argv.indexOf(`--${name}`);
