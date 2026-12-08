@@ -1,0 +1,90 @@
+name: Haqq Allah browser notifications
+
+# Delivers the two things a phone browser cannot schedule for itself:
+#   * messages queued from the admin panel (web devices)
+#   * the five prayer-time notifications, timed per device timezone
+# and, once a day, the daily message.
+#
+# Free: GitHub Actions minutes on a public repo, and Web Push itself.
+# Needs two repository secrets: GOOGLE_SERVICE_ACCOUNT_JSON and VAPID_PRIVATE_KEY.
+# See docs/WEB_PUSH.md.
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # queue + prayer times, every 10 minutes
+    - cron: '0 5 * * *'      # daily message, 07:00 Cairo
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'What to send'
+        required: true
+        default: 'queue'
+        type: choice
+        options:
+          - queue
+          - prayers
+          - daily
+          - queue-and-prayers
+
+concurrency:
+  group: haqq-push
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
+
+      - name: Write the service account key
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Secret GOOGLE_SERVICE_ACCOUNT_JSON is missing. See docs/WEB_PUSH.md."
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/sa.json"
+
+      - name: Decide what this run sends
+        id: plan
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -n "$INPUT_MODE" ]; then
+            echo "mode=$INPUT_MODE" >> "$GITHUB_OUTPUT"
+          elif [ "$SCHEDULE" = "0 5 * * *" ]; then
+            echo "mode=daily" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=queue-and-prayers" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Send queued admin messages
+        if: contains(fromJSON('["queue","queue-and-prayers","daily"]'), steps.plan.outputs.mode)
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: npx tsx scripts/send-push.mts --vapid-private --sa "$RUNNER_TEMP/sa.json" --queue
+
+      - name: Send prayer-time notifications
+        if: contains(fromJSON('["prayers","queue-and-prayers"]'), steps.plan.outputs.mode)
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: npx tsx scripts/send-push.mts --vapid-private --sa "$RUNNER_TEMP/sa.json" --prayers --window 15
+
+      - name: Send the daily message
+        if: steps.plan.outputs.mode == 'daily'
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: npx tsx scripts/send-push.mts --vapid-private --sa "$RUNNER_TEMP/sa.json" --daily
